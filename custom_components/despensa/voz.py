@@ -1,4 +1,5 @@
-"""Assist: «¿qué caduca esta semana?», «he gastado la leche», «se han acabado los huevos», «¿quedan yogures?».
+"""Assist: «¿qué caduca esta semana?», «he gastado la leche», «se han acabado los huevos», «¿quedan yogures?»,
+«apunta leche, huevos y pan» (a la lista de la compra, sin tener que nombrarla).
 
 HA solo lee frases propias de <config>/custom_sentences/<idioma>/, así que la integración deja allí
 despensa.yaml (y lo quita al borrarla). Las acciones pasan por los mismos servicios que el panel.
@@ -13,6 +14,8 @@ import voluptuous as vol
 
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers import config_validation as cv, intent
+
+from .inventario import separar_cosas
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -39,8 +42,15 @@ intents:
       - sentences:
           - "(queda|quedan|tenemos) {producto} [en casa|en la despensa|en la nevera]"
           - "(cuánto|cuánta|cuántos|cuántas|cuanto|cuanta|cuantos|cuantas) {producto} (queda|quedan|hay|tenemos)"
+  DespensaApuntar:
+    data:
+      - sentences:
+          - "(añade|añádeme|añadir|agrega|apunta|apúntame|apuntar|compra|cómprame|comprar) {cosas}"
+          - "(falta|faltan|necesitamos|necesito|hay que comprar|tenemos que comprar) {cosas}"
 lists:
   producto:
+    wildcard: true
+  cosas:
     wildcard: true
 """
 
@@ -185,6 +195,40 @@ class Queda(_Base):
                            f"({d.inv.sitio_nombre(lotes[0]['sitio'])}). {caduca}")
 
 
+class Apuntar(intent.IntentHandler):
+    intent_type = "DespensaApuntar"
+    description = "Añade a la lista de la compra una o varias cosas dictadas seguidas"
+    slot_schema = {vol.Required("cosas"): cv.string}
+
+    def __init__(self, obtener) -> None:
+        self._obtener = obtener
+
+    async def async_handle(self, intent_obj: intent.Intent) -> intent.IntentResponse:
+        cosas = separar_cosas(self.async_validate_slots(intent_obj.slots)["cosas"]["value"])
+        d = self._obtener(intent_obj.hass)
+        r = intent_obj.create_response()
+        if not d.lista:
+            r.async_set_speech("No hay lista de la compra configurada en Despensa.")
+            return r
+        ya = {i["summary"].casefold() for i in await d._pendientes()}
+        nuevas = [c for c in cosas if c.casefold() not in ya]
+        for c in nuevas:
+            await intent_obj.hass.services.async_call(
+                "todo", "add_item", {"entity_id": d.lista, "item": c}, blocking=True, context=intent_obj.context)
+        if not cosas:
+            r.async_set_speech("No he entendido qué apuntar.")
+        elif not nuevas:
+            r.async_set_speech("Ya estaba en la lista." if len(cosas) == 1 else "Ya estaba todo en la lista.")
+        else:
+            r.async_set_speech("Apuntado: " + _y(nuevas) + ".")
+        return r
+
+
+def _y(cosas: list[str]) -> str:
+    cosas = [c.lower() for c in cosas]
+    return cosas[0] if len(cosas) == 1 else ", ".join(cosas[:-1]) + " y " + cosas[-1]
+
+
 def async_registrar(hass: HomeAssistant, obtener) -> None:
-    for h in (Caduca(obtener), Usar(obtener), Acabar(obtener), Queda(obtener)):
+    for h in (Caduca(obtener), Usar(obtener), Acabar(obtener), Queda(obtener), Apuntar(obtener)):
         intent.async_register(hass, h)

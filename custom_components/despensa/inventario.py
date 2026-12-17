@@ -49,6 +49,23 @@ def alias_normal(texto: str) -> str:
     return re.sub(r"\s+", " ", texto).strip().upper()
 
 
+_COLA_LISTA = re.compile(r"\s+(a|en)\s+la\s+lista(\s+de\s+la\s+compra)?$", re.I)
+
+
+def separar_cosas(texto: str) -> list[str]:
+    """Lo dictado para la lista de la compra, una cosa por elemento: «leche, tomate frito y garbanzos».
+
+    Corta por comas, «y» y «e». Un producto que lleve «y» en el nombre sale partido: es el precio de dictar seguido.
+    """
+    t = _COLA_LISTA.sub("", texto.strip().strip(".¡!¿? ").strip())
+    out: list[str] = []
+    for c in re.split(r"\s*[,;]\s*|\s+(?:y|e)\s+", t):
+        c = re.sub(r"^(?:(?:y|e|el|la|los|las|un|una|unos|unas|también|tambien)\s+)+", "", c.strip(" ."), flags=re.I).strip()
+        if c and c.casefold() not in {o.casefold() for o in out}:
+            out.append(c[:1].upper() + c[1:])
+    return out
+
+
 def _num(x: float) -> str:
     return f"{x:g}"
 
@@ -503,4 +520,11 @@ if __name__ == "__main__":
     assert [p["nombre"] for p in inv2.buscar("la leche")] == ["Leche entera Hacendado", "Arroz con leche"]
     assert [p["nombre"] for p in inv2.buscar("yogur de limon")] == ["Yogures de limón"]
     assert inv2.buscar("merluza") == [] and inv2.buscar("los") == []
+
+    # Dictado a la lista de la compra (lo que Whisper devolvió de verdad).
+    assert separar_cosas(" Leche, tomate frito, garbanzo, judías verde, albóndigas.") == [
+        "Leche", "Tomate frito", "Garbanzo", "Judías verde", "Albóndigas"]
+    assert separar_cosas("leche y huevos a la lista de la compra") == ["Leche", "Huevos"]
+    assert separar_cosas("la leche, pan e hilo, y pan") == ["Leche", "Pan", "Hilo"]
+    assert separar_cosas(" . ") == []
     print("ok")

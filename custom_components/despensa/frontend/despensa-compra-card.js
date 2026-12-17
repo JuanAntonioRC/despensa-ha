@@ -92,6 +92,7 @@ class DespensaCompraCard extends HTMLElement {
       this._suscribir();
     }
     this._pintarVoz();
+    this._ajustarAlto(); // en frío HA coloca la vista después del primer pintado
   }
 
   connectedCallback() {
