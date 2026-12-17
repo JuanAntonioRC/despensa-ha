@@ -66,6 +66,17 @@ def separar_cosas(texto: str) -> list[str]:
     return out
 
 
+_FIN = re.compile(r"(?:^|[\s,.]+)(?:y\s+)?(?:no\s*,?\s*)?(?:ya\s+est[aá]|nada\s+m[aá]s|eso\s+es\s+todo|ya\s+es\s+todo|es\s+todo|"
+                  r"listo|terminado|termina|terminar|fin|ya|no)\s*$", re.I)
+
+
+def fin_dictado(texto: str) -> tuple[str, bool]:
+    """«huevos y ya está» → ("huevos", True). Lo que queda va a la lista; True = dejar de escuchar."""
+    t = texto.strip().strip(".¡!¿? ").strip()
+    m = _FIN.search(t)
+    return (t[: m.start()].strip(" ,."), True) if m else (t, False)
+
+
 def _num(x: float) -> str:
     return f"{x:g}"
 
@@ -527,4 +538,9 @@ if __name__ == "__main__":
     assert separar_cosas("leche y huevos a la lista de la compra") == ["Leche", "Huevos"]
     assert separar_cosas("la leche, pan e hilo, y pan") == ["Leche", "Pan", "Hilo"]
     assert separar_cosas(" . ") == []
+    assert fin_dictado(" Huevos y ya está.") == ("Huevos", True)
+    assert fin_dictado("No, nada más.") == ("", True) and fin_dictado("Listo") == ("", True)
+    assert fin_dictado("tomate frito") == ("tomate frito", False)
+    assert fin_dictado("yogures") == ("yogures", False)  # «ya» solo cuenta como palabra suelta
+    assert separar_cosas("leche, tomate frito y garbanzos.") == ["Leche", "Tomate frito", "Garbanzos"]
     print("ok")

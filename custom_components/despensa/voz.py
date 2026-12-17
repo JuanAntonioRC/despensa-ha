@@ -195,6 +195,13 @@ class Queda(_Base):
                            f"({d.inv.sitio_nombre(lotes[0]['sitio'])}). {caduca}")
 
 
+# El verbo con que empieza la frase; lo que sigue es la lista. Mismos verbos que las frases de DespensaApuntar.
+_VERBO = re.compile(r"^\s*(?:añade|añádeme|añadir|agrega|apunta|apúntame|apuntar|compra|cómprame|comprar|"
+                    r"falta|faltan|necesitamos|necesito|hay que comprar|tenemos que comprar)\b[\s,:]*", re.I)
+_TIEMPO = re.compile(r"(\d+)\s*(hora|minuto|segundo)s?\b", re.I)
+_UNIDAD = {"hora": "hours", "minuto": "minutes", "segundo": "seconds"}
+
+
 class Apuntar(intent.IntentHandler):
     intent_type = "DespensaApuntar"
     description = "Añade a la lista de la compra una o varias cosas dictadas seguidas"
@@ -204,17 +211,22 @@ class Apuntar(intent.IntentHandler):
         self._obtener = obtener
 
     async def async_handle(self, intent_obj: intent.Intent) -> intent.IntentResponse:
-        cosas = separar_cosas(self.async_validate_slots(intent_obj.slots)["cosas"]["value"])
+        slot = self.async_validate_slots(intent_obj.slots)["cosas"]["value"]
+        # Las frases propias ganan a las de HA: «añade 5 minutos al temporizador» es suyo, se lo devolvemos.
+        if re.search(r"\btemporizador", slot, re.I) and _TIEMPO.search(slot):
+            return await intent.async_handle(
+                intent_obj.hass, "despensa", "HassIncreaseTimer",
+                {_UNIDAD[u.lower()]: {"value": int(n)} for n, u in _TIEMPO.findall(slot)},
+                intent_obj.text_input, intent_obj.context, intent_obj.language,
+                device_id=intent_obj.device_id, satellite_id=getattr(intent_obj, "satellite_id", None))
+        # HA quita las comas del hueco; el texto original las conserva y son las que separan las cosas.
+        original = intent_obj.text_input or ""
         d = self._obtener(intent_obj.hass)
         r = intent_obj.create_response()
         if not d.lista:
             r.async_set_speech("No hay lista de la compra configurada en Despensa.")
             return r
-        ya = {i["summary"].casefold() for i in await d._pendientes()}
-        nuevas = [c for c in cosas if c.casefold() not in ya]
-        for c in nuevas:
-            await intent_obj.hass.services.async_call(
-                "todo", "add_item", {"entity_id": d.lista, "item": c}, blocking=True, context=intent_obj.context)
+        cosas, nuevas = await apuntar(d, _VERBO.sub("", original) if _VERBO.match(original) else slot, intent_obj.context)
         if not cosas:
             r.async_set_speech("No he entendido qué apuntar.")
         elif not nuevas:
@@ -222,6 +234,16 @@ class Apuntar(intent.IntentHandler):
         else:
             r.async_set_speech("Apuntado: " + _y(nuevas) + ".")
         return r
+
+
+async def apuntar(d, texto: str, context=None) -> tuple[list[str], list[str]]:
+    """Añade a la lista lo dictado. Devuelve (lo que se entendió, lo que era nuevo)."""
+    cosas = separar_cosas(_VERBO.sub("", texto))
+    ya = {i["summary"].casefold() for i in await d._pendientes()}
+    nuevas = [c for c in cosas if c.casefold() not in ya]
+    for c in nuevas:
+        await d.hass.services.async_call("todo", "add_item", {"entity_id": d.lista, "item": c}, blocking=True, context=context)
+    return cosas, nuevas
 
 
 def _y(cosas: list[str]) -> str:

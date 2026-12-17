@@ -6,6 +6,7 @@
 //     boton: button.vaca_xiaomi_cocina_wake
 //     satelite: assist_satellite.vaca_xiaomi_cocina
 //     texto: sensor.vaca_xiaomi_cocina_stt # lo último que se oyó
+//     parar: button.vaca_xiaomi_cocina_interrupt  # opcional: por defecto, el de «wake» cambiando _wake por _interrupt
 
 const TEMAS = {
   normal: { page: "#f3f4f2", card: "#ffffff", ink: "#1c1f1d", muted: "#5b625d", chip: "#f5f6f4", active: "#1c1f1d", activeInk: "#ffffff", line: "#eceeec", good: "#2f8f5b" },
@@ -36,7 +37,7 @@ const oscuro = (hex) => {
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 export const cuantas = (n) => (n === 0 ? "Nada pendiente" : n === 1 ? "1 cosa" : `${n} cosas`);
-const ESTADO_VOZ = { listening: "Te escucho…", processing: "Un momento…", responding: "Hecho" };
+const ESTADO_VOZ = { listening: "Te escucho · toca para parar", processing: "Un momento…", responding: "Respondiendo…" };
 
 const CSS = `
   @import url('https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap');
@@ -133,8 +134,13 @@ class DespensaCompraCard extends HTMLElement {
     });
     r.querySelector(".nuevo").addEventListener("submit", (e) => { e.preventDefault(); this._anadir(); });
     requestAnimationFrame(() => this._ajustarAlto());
-    r.querySelector(".voz")?.addEventListener("click", () =>
-      this._llamar("button", "press", {}, { entity_id: this._cfg.voz.boton }));
+    // Tocar mientras escucha = terminar el dictado (botón «interrupt» de VACA, junto al de «wake»).
+    r.querySelector(".voz")?.addEventListener("click", () => {
+      const v = this._cfg.voz;
+      const activo = this._hass.states[v.satelite]?.state in ESTADO_VOZ;
+      const boton = activo ? (v.parar || v.boton.replace(/_wake$/, "_interrupt")) : v.boton;
+      this._llamar("button", "press", {}, { entity_id: boton });
+    });
   }
 
   _suscribir() {
@@ -159,8 +165,13 @@ class DespensaCompraCard extends HTMLElement {
     const estado = this._hass.states[v.satelite]?.state;
     b.classList.toggle("activa", estado in ESTADO_VOZ);
     b.querySelector("span").textContent = ESTADO_VOZ[estado] || "Toca y habla";
-    const oido = this._hass.states[v.texto]?.state?.trim();
-    this.shadowRoot.querySelector(".oido").textContent = oido && !["unknown", "unavailable", ""].includes(oido) ? `«${oido}»` : "";
+    // Lo último que oyó durante un minuto; si no, cómo se termina el dictado.
+    const t = this._hass.states[v.texto];
+    const oido = t?.state?.trim();
+    const reciente = oido && !["unknown", "unavailable"].includes(oido) && Date.now() - new Date(t.last_changed) < 60000;
+    this.shadowRoot.querySelector(".oido").textContent = reciente ? `«${oido}»` : "Dilo con calma; para acabar, «ya está»";
+    clearTimeout(this._tOido);
+    if (reciente) this._tOido = setTimeout(() => this._pintarVoz(), 61000);
   }
 
   async _marcar(fila) {

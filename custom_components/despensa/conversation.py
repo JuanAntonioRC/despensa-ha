@@ -1,0 +1,78 @@
+"""«Dictado de la compra»: el asistente de conversación del móvil de la cocina.
+
+Lo primero que se dice pasa por el agente de HA, así las luces y los temporizadores siguen yendo. Si era para la
+lista («apunta leche…») o HA no lo entiende («leche, tomate frito…»), empieza el dictado: lo siguiente entra en la
+lista sin verbo y el satélite vuelve a escuchar (continue_conversation) hasta «ya está», «nada más», «listo»…
+o hasta que se toca el botón otra vez.
+"""
+from __future__ import annotations
+
+import time
+
+from homeassistant.components import conversation
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.core import HomeAssistant
+from homeassistant.helpers import intent
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.util import ulid
+
+from .inventario import fin_dictado
+from .voz import _y, apuntar
+
+# Segundos sin hablar tras los que se olvida el dictado. ponytail: fijo; si molesta, pasarlo a opciones.
+SESION = 45
+
+
+async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry, add: AddEntitiesCallback) -> None:
+    add([Dictado(entry)])
+
+
+class Dictado(conversation.ConversationEntity):
+    _attr_has_entity_name = True
+    _attr_name = "Dictado de la compra"
+    _attr_icon = "mdi:cart-plus"
+
+    def __init__(self, entry: ConfigEntry) -> None:
+        self._attr_unique_id = f"{entry.entry_id}_dictado"
+        self._sesiones: dict[str, float] = {}  # satélite → última vez que se le habló dictando
+
+    @property
+    def supported_languages(self) -> list[str]:
+        return ["es"]
+
+    async def async_process(self, ui: conversation.ConversationInput) -> conversation.ConversationResult:
+        from . import _despensa  # aquí y no arriba: __init__ importa las plataformas
+
+        clave = ui.satellite_id or ui.device_id or "?"
+        cid = ui.conversation_id or ulid.ulid_now()
+        ahora = time.monotonic()
+
+        if ahora - self._sesiones.get(clave, -SESION) >= SESION:
+            r = await conversation.async_converse(
+                self.hass, ui.text, cid, ui.context, ui.language,
+                agent_id=conversation.HOME_ASSISTANT_AGENT, device_id=ui.device_id, satellite_id=ui.satellite_id)
+            resp = r.response
+            if resp.intent and resp.intent.intent_type == "DespensaApuntar":
+                self._sesiones[clave] = ahora
+                resp.async_set_speech(resp.speech["plain"]["speech"] + " ¿Algo más?")
+                return conversation.ConversationResult(resp, cid, continue_conversation=True)
+            if not (resp.response_type == intent.IntentResponseType.ERROR
+                    and resp.error_code == intent.IntentResponseErrorCode.NO_INTENT_MATCH):
+                return conversation.ConversationResult(resp, cid)
+            # HA no lo entiende: una lista dicha sin verbo.
+
+        d = _despensa(self.hass)
+        resp = intent.IntentResponse(language=ui.language)
+        if not d.lista:
+            resp.async_set_speech("No hay lista de la compra configurada en Despensa.")
+            return conversation.ConversationResult(resp, cid)
+        resto, fin = fin_dictado(ui.text)
+        cosas, nuevas = await apuntar(d, resto, ui.context) if resto else ([], [])
+        dicho = (_y(nuevas).capitalize() + ". ") if nuevas else ("Ya estaba. " if cosas else "")
+        if fin:
+            self._sesiones.pop(clave, None)
+            resp.async_set_speech(dicho + "Listo.")
+        else:
+            self._sesiones[clave] = ahora
+            resp.async_set_speech((dicho or "No te he entendido. ") + "¿Algo más?")
+        return conversation.ConversationResult(resp, cid, continue_conversation=not fin)

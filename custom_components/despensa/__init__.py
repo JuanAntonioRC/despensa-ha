@@ -29,7 +29,7 @@ from .inventario import ErrorDespensa, Inventario, vacio
 _LOGGER = logging.getLogger(__name__)
 
 DOMAIN = "despensa"
-PLATFORMS = ["sensor"]
+PLATFORMS = ["sensor", "conversation"]
 SIGNAL = "despensa_cambio"
 STATIC_URL = "/despensa_static"
 FRONTEND = Path(__file__).parent / "frontend"
