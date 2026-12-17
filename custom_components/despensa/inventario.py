@@ -59,15 +59,16 @@ def separar_cosas(texto: str) -> list[str]:
     """
     t = _COLA_LISTA.sub("", texto.strip().strip(".¡!¿? ").strip())
     out: list[str] = []
-    for c in re.split(r"\s*[,;]\s*|\s+(?:y|e)\s+", t):
+    # Whisper separa a veces con «¡…!» o «.» en vez de comas: todo eso también corta.
+    for c in re.split(r"\s*[,;.!?¡¿]+\s*|\s+(?:y|e)\s+", t):
         c = re.sub(r"^(?:(?:y|e|el|la|los|las|un|una|unos|unas|también|tambien)\s+)+", "", c.strip(" ."), flags=re.I).strip()
         if c and c.casefold() not in {o.casefold() for o in out}:
             out.append(c[:1].upper() + c[1:])
     return out
 
 
-_FIN = re.compile(r"(?:^|[\s,.]+)(?:y\s+)?(?:no\s*,?\s*)?(?:ya\s+est[aá]|nada\s+m[aá]s|eso\s+es\s+todo|ya\s+es\s+todo|es\s+todo|"
-                  r"listo|terminado|termina|terminar|fin|ya|no)\s*$", re.I)
+_FIN = re.compile(r"(?:^|[\s,.]+)(?:(?:y\s+)?(?:ya\s+est[aá]|nada\s+m[aá]s|eso\s+es\s+todo|ya\s+es\s+todo|es\s+todo|"
+                  r"listo|terminado|termina|terminar|fin|ya|no)[\s,.!]*)+$", re.I)
 
 
 def fin_dictado(texto: str) -> tuple[str, bool]:
@@ -538,9 +539,12 @@ if __name__ == "__main__":
     assert separar_cosas("leche y huevos a la lista de la compra") == ["Leche", "Huevos"]
     assert separar_cosas("la leche, pan e hilo, y pan") == ["Leche", "Pan", "Hilo"]
     assert separar_cosas(" . ") == []
+    assert separar_cosas(" ¡Leche de avena! ¡Pan de molde!") == ["Leche de avena", "Pan de molde"]
+    assert separar_cosas("Leche. Huevos.") == ["Leche", "Huevos"]
     assert fin_dictado(" Huevos y ya está.") == ("Huevos", True)
     assert fin_dictado("No, nada más.") == ("", True) and fin_dictado("Listo") == ("", True)
     assert fin_dictado("tomate frito") == ("tomate frito", False)
-    assert fin_dictado("yogures") == ("yogures", False)  # «ya» solo cuenta como palabra suelta
+    assert fin_dictado("yogures") == ("yogures", False)
+    assert fin_dictado(" No, no, no, no.") == ("", True) and fin_dictado("pan, y nada más, ya está") == ("pan", True)  # «ya» solo cuenta como palabra suelta
     assert separar_cosas("leche, tomate frito y garbanzos.") == ["Leche", "Tomate frito", "Garbanzos"]
     print("ok")

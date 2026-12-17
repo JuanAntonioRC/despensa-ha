@@ -3,7 +3,7 @@
 Lo primero que se dice pasa por el agente de HA, así las luces y los temporizadores siguen yendo. Si era para la
 lista («apunta leche…») o HA no lo entiende («leche, tomate frito…»), empieza el dictado: lo siguiente entra en la
 lista sin verbo y el satélite vuelve a escuchar (continue_conversation) hasta «ya está», «nada más», «listo»…
-o hasta que se toca el botón otra vez.
+o hasta que se toca el botón otra vez (la tarjeta le manda entonces «ya está»).
 """
 from __future__ import annotations
 
@@ -19,7 +19,8 @@ from homeassistant.util import ulid
 from .inventario import fin_dictado
 from .voz import _y, apuntar
 
-# Segundos sin hablar tras los que se olvida el dictado. ponytail: fijo; si molesta, pasarlo a opciones.
+# Segundos sin hablar tras los que se olvida el dictado; la tarjeta deja de reabrir el micro a la vez.
+# ponytail: fijo y una sola sesión (solo lo usa el móvil de la cocina); por satélite si algún día hay dos.
 SESION = 45
 
 
@@ -34,7 +35,7 @@ class Dictado(conversation.ConversationEntity):
 
     def __init__(self, entry: ConfigEntry) -> None:
         self._attr_unique_id = f"{entry.entry_id}_dictado"
-        self._sesiones: dict[str, float] = {}  # satélite → última vez que se le habló dictando
+        self._ultimo = -SESION  # última vez que se le habló dictando (time.monotonic)
 
     @property
     def supported_languages(self) -> list[str]:
@@ -43,17 +44,16 @@ class Dictado(conversation.ConversationEntity):
     async def async_process(self, ui: conversation.ConversationInput) -> conversation.ConversationResult:
         from . import _despensa  # aquí y no arriba: __init__ importa las plataformas
 
-        clave = ui.satellite_id or ui.device_id or "?"
         cid = ui.conversation_id or ulid.ulid_now()
         ahora = time.monotonic()
 
-        if ahora - self._sesiones.get(clave, -SESION) >= SESION:
+        if ahora - self._ultimo >= SESION and not fin_dictado(ui.text)[1]:
             r = await conversation.async_converse(
                 self.hass, ui.text, cid, ui.context, ui.language,
                 agent_id=conversation.HOME_ASSISTANT_AGENT, device_id=ui.device_id, satellite_id=ui.satellite_id)
             resp = r.response
             if resp.intent and resp.intent.intent_type == "DespensaApuntar":
-                self._sesiones[clave] = ahora
+                self._ultimo = ahora
                 resp.async_set_speech(resp.speech["plain"]["speech"] + " ¿Algo más?")
                 return conversation.ConversationResult(resp, cid, continue_conversation=True)
             if not (resp.response_type == intent.IntentResponseType.ERROR
@@ -70,9 +70,9 @@ class Dictado(conversation.ConversationEntity):
         cosas, nuevas = await apuntar(d, resto, ui.context) if resto else ([], [])
         dicho = (_y(nuevas).capitalize() + ". ") if nuevas else ("Ya estaba. " if cosas else "")
         if fin:
-            self._sesiones.pop(clave, None)
+            self._ultimo = -SESION
             resp.async_set_speech(dicho + "Listo.")
         else:
-            self._sesiones[clave] = ahora
+            self._ultimo = ahora
             resp.async_set_speech((dicho or "No te he entendido. ") + "¿Algo más?")
         return conversation.ConversationResult(resp, cid, continue_conversation=not fin)

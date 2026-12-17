@@ -7,6 +7,8 @@
 //     satelite: assist_satellite.vaca_xiaomi_cocina
 //     texto: sensor.vaca_xiaomi_cocina_stt # lo último que se oyó
 //     parar: button.vaca_xiaomi_cocina_interrupt  # opcional: por defecto, el de «wake» cambiando _wake por _interrupt
+//     respuesta: sensor.vaca_xiaomi_cocina_tts    # opcional: por defecto, el de «texto» cambiando _stt por _tts
+//     agente: conversation.dictado_de_la_compra   # opcional: el asistente de Despensa al que se le dice «ya está»
 
 const TEMAS = {
   normal: { page: "#f3f4f2", card: "#ffffff", ink: "#1c1f1d", muted: "#5b625d", chip: "#f5f6f4", active: "#1c1f1d", activeInk: "#ffffff", line: "#eceeec", good: "#2f8f5b" },
@@ -37,7 +39,8 @@ const oscuro = (hex) => {
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 export const cuantas = (n) => (n === 0 ? "Nada pendiente" : n === 1 ? "1 cosa" : `${n} cosas`);
-const ESTADO_VOZ = { listening: "Te escucho · toca para parar", processing: "Un momento…", responding: "Respondiendo…" };
+const ESTADO_VOZ = { listening: "Te escucho", processing: "Un momento…", responding: "Respondiendo…" };
+const ESPERA_DICTADO = 45000; // ms sin hablar tras los que se deja de reabrir el micro (igual que SESION en conversation.py)
 
 const CSS = `
   @import url('https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap');
@@ -66,8 +69,15 @@ const CSS = `
   .voz { width:100%; border:0; border-radius:999px; min-height:96px; background:var(--active); color:var(--activeInk);
     display:flex; align-items:center; justify-content:center; gap:14px; font:700 26px Figtree,sans-serif; cursor:pointer }
   .voz svg { width:40px; height:40px; fill:currentColor }
-  .voz.activa { animation:latido 1.1s ease-in-out infinite }
-  @keyframes latido { 50% { transform:scale(.97); filter:brightness(1.15) } }
+  /* Escuchando: verde (ningún tema lo usa en reposo) con halo que late. Esperando (pensando, respondiendo o entre
+     frases): apagado, sin latir. */
+  .voz { transition:background .2s, color .2s }
+  .voz.escucha { background:var(--good); color:#fff; animation:halo 1.2s ease-out infinite }
+  .voz span { display:flex; flex-direction:column; align-items:center; line-height:1.1 }
+  .voz small { font-size:16px; font-weight:600; opacity:.85; margin-top:4px }
+  .voz small:empty { display:none }
+  .voz.espera { background:var(--chip); color:var(--muted); box-shadow:inset 0 0 0 3px var(--line) }
+  @keyframes halo { 0% { box-shadow:0 0 0 0 rgba(47,143,91,.55) } 100% { box-shadow:0 0 0 14px rgba(47,143,91,0) } }
   .oido { text-align:center; color:var(--muted); font-size:18px; line-height:1.3; margin-top:10px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
   .oido:empty { display:none }
   .aviso { position:fixed; left:18px; right:18px; bottom:24px; background:var(--ink); color:var(--card); border-radius:16px;
@@ -124,7 +134,7 @@ class DespensaCompraCard extends HTMLElement {
         <div class="hoja">
           <form class="nuevo"><input enterkeyhint="done" autocomplete="off" placeholder="Añadir algo…"><button aria-label="Añadir">+</button></form>
           <div class="lista"><div class="vacio">Cargando…</div></div>
-          <div>${voz ? `<button class="voz">${MIC}<span>Toca y habla</span></button><div class="oido"></div>` : ""}<div class="error" hidden></div></div>
+          <div>${voz ? `<button class="voz">${MIC}<span><b>Toca y habla</b><small></small></span></button><div class="oido"></div>` : ""}<div class="error" hidden></div></div>
         </div>
       </ha-card>`;
     const r = this.shadowRoot;
@@ -134,12 +144,19 @@ class DespensaCompraCard extends HTMLElement {
     });
     r.querySelector(".nuevo").addEventListener("submit", (e) => { e.preventDefault(); this._anadir(); });
     requestAnimationFrame(() => this._ajustarAlto());
-    // Tocar mientras escucha = terminar el dictado (botón «interrupt» de VACA, junto al de «wake»).
+    // Primer toque: empieza el dictado. Segundo: lo termina (calla al móvil y le dice «ya está» a Despensa).
     r.querySelector(".voz")?.addEventListener("click", () => {
       const v = this._cfg.voz;
-      const activo = this._hass.states[v.satelite]?.state in ESTADO_VOZ;
-      const boton = activo ? (v.parar || v.boton.replace(/_wake$/, "_interrupt")) : v.boton;
-      this._llamar("button", "press", {}, { entity_id: boton });
+      if (this._dictando) {
+        this._dictando = null;
+        this._llamar("button", "press", {}, { entity_id: v.parar || v.boton.replace(/_wake$/, "_interrupt") });
+        this._hass.callService("conversation", "process",
+          { text: "ya está", language: "es", agent_id: v.agente || "conversation.dictado_de_la_compra" }).catch(() => {});
+      } else {
+        this._dictando = Date.now();
+        this._llamar("button", "press", {}, { entity_id: v.boton });
+      }
+      this._pintarVoz();
     });
   }
 
@@ -163,8 +180,14 @@ class DespensaCompraCard extends HTMLElement {
     const b = this.shadowRoot?.querySelector(".voz");
     if (!v || !b) return;
     const estado = this._hass.states[v.satelite]?.state;
-    b.classList.toggle("activa", estado in ESTADO_VOZ);
-    b.querySelector("span").textContent = ESTADO_VOZ[estado] || "Toca y habla";
+    // Con margen: entre «¿Algo más?» y volver a escuchar VACA puede pasar un instante por idle.
+    if (this._dictando && estado === "idle" && this._estadoAntes && this._estadoAntes !== "idle")
+      setTimeout(() => this._hass.states[v.satelite]?.state === "idle" && this._dictando && this._seguirDictando(), 1500);
+    this._estadoAntes = estado;
+    b.classList.toggle("escucha", estado === "listening");
+    b.classList.toggle("espera", estado !== "listening" && (!!this._dictando || estado in ESTADO_VOZ));
+    b.querySelector("b").textContent = this._dictando && estado === "idle" ? "Un segundo…" : ESTADO_VOZ[estado] || "Toca y habla";
+    b.querySelector("small").textContent = this._dictando ? "toca para acabar" : "";
     // Lo último que oyó durante un minuto; si no, cómo se termina el dictado.
     const t = this._hass.states[v.texto];
     const oido = t?.state?.trim();
@@ -172,6 +195,19 @@ class DespensaCompraCard extends HTMLElement {
     this.shadowRoot.querySelector(".oido").textContent = reciente ? `«${oido}»` : "Dilo con calma; para acabar, «ya está»";
     clearTimeout(this._tOido);
     if (reciente) this._tOido = setTimeout(() => this._pintarVoz(), 61000);
+  }
+
+  // VACA cierra el micro tras unos segundos de silencio. Mientras se dicta se reabre, salvo que la última respuesta
+  // no fuera del dictado («Listo.», o era una orden para HA) o lleve ESPERA_DICTADO sin oír nada.
+  _seguirDictando() {
+    const v = this._cfg.voz, st = this._hass.states;
+    const tts = st[v.respuesta || v.texto.replace(/_stt$/, "_tts")];
+    const cambio = (e) => (e ? new Date(e.last_changed).getTime() : 0);
+    const respondio = cambio(tts) > this._dictando;
+    const sigue = !respondio || tts.state.trim().endsWith("¿Algo más?");
+    const ultimo = Math.max(this._dictando, cambio(tts), cambio(st[v.texto]));
+    if (sigue && Date.now() - ultimo < ESPERA_DICTADO) this._llamar("button", "press", {}, { entity_id: v.boton });
+    else this._dictando = null;
   }
 
   async _marcar(fila) {
