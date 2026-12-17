@@ -9,6 +9,7 @@ Integración HACS (repo custom). Sustituyó a Grocy, que se retiró entero el 20
 - `sensor.py`, `config_flow.py` (opciones: móviles, hora del resumen, ventana, lista de la compra, aviso de «se acabó»).
 - `voz.py`: intenciones de Assist y el fichero de frases que se escribe en `custom_sentences/es/` (HA no deja a una integración registrar frases de otra forma). Las frases usan un comodín `{producto}`: no añadir frases genéricas tipo «hay {producto}», que se comerían las de HA («hay luces encendidas»). Probar con `conversation/process` por WebSocket, incluida una frase normal de HA.
 - `frontend/`: `despensa-panel.js`, `despensa-card.js` y lo que comparten en `comun.js`.
+- `frontend/despensa-compra-card.js`: la lista de la compra a pantalla completa para el móvil de la cocina (dashboard `cocina-movil`, en VACA). Va suelta, sin `comun.js`: copia el diseño del panel de la Entrada (temas por temporada, Figtree), no el de Despensa. Se prueba sin publicar inyectándola en el WebView del móvil por las DevTools (`adb forward … webview_devtools_remote_<pid>`).
 - `scripts/despensa.py`: el lector de tickets que corre en `chatty`. `--test` sin red, `--seco PDF` sin mandar nada.
 
 ## Frontend

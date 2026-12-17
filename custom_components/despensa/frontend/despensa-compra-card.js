@@ -1,0 +1,225 @@
+// Tarjeta "custom:despensa-compra-card": la lista de la compra a pantalla completa para el móvil de la cocina.
+// Mismo lenguaje visual que el panel de la Entrada (colores por temporada, Figtree).
+//   type: custom:despensa-compra-card
+//   entity: todo.lista_de_la_compra
+//   voz:                                   # opcional: el botón grande de hablar
+//     boton: button.vaca_xiaomi_cocina_wake
+//     satelite: assist_satellite.vaca_xiaomi_cocina
+//     texto: sensor.vaca_xiaomi_cocina_stt # lo último que se oyó
+
+const TEMAS = {
+  normal: { page: "#f3f4f2", card: "#ffffff", ink: "#1c1f1d", muted: "#5b625d", chip: "#f5f6f4", active: "#1c1f1d", activeInk: "#ffffff", line: "#eceeec", good: "#2f8f5b" },
+  halloween: { page: "#15111c", card: "#211a2b", ink: "#f4ede2", muted: "#b8adbf", chip: "#2b2338", active: "#f07a1f", activeInk: "#15111c", line: "#30283d", good: "#7fd497" },
+  navidad: { page: "#123a2d", card: "#fbf6ee", ink: "#1f2a24", muted: "#58635b", chip: "#f2ebdf", active: "#c8372d", activeInk: "#ffffff", line: "#ece3d4", good: "#2f8f5b" },
+  cumple: { page: "#0b1220", card: "#0e1626", ink: "#f1ead8", muted: "#b3bfd2", chip: "#162238", active: "#d4b062", activeInk: "#0b1220", line: "#1f2c44", good: "#5fd8a8" },
+  palo: { page: "#f6ece6", card: "#fffaf6", ink: "#3a2a35", muted: "#715968", chip: "#f7e9ee", active: "#d9578a", activeInk: "#ffffff", line: "#f1e3e8", good: "#3f9a6b" },
+};
+
+// Las mismas fechas que la Entrada; ?tema=<nombre> lo fuerza para probar.
+export function temaPara(ahora = new Date()) {
+  const forzado = new URLSearchParams(location.search).get("tema");
+  if (forzado && TEMAS[forzado]) return forzado;
+  const p = Object.fromEntries(new Intl.DateTimeFormat("en-GB", { timeZone: "Europe/Madrid", month: "2-digit", day: "2-digit" })
+    .formatToParts(ahora).map((x) => [x.type, Number(x.value)]));
+  if (p.month === 11 && p.day === 17) return "palo";
+  if (p.month === 11 && p.day === 27) return "cumple";
+  if (p.month === 10 && p.day >= 28) return "halloween";
+  if (p.month === 12 || (p.month === 1 && p.day <= 9)) return "navidad";
+  return "normal";
+}
+
+// Texto claro sobre fondos oscuros (la cabecera va sobre el color de la página).
+const oscuro = (hex) => {
+  const [r, g, b] = [1, 3, 5].map((i) => parseInt(hex.slice(i, i + 2), 16));
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 128;
+};
+
+const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
+export const cuantas = (n) => (n === 0 ? "Nada pendiente" : n === 1 ? "1 cosa" : `${n} cosas`);
+const ESTADO_VOZ = { listening: "Te escucho…", processing: "Un momento…", responding: "Hecho" };
+
+const CSS = `
+  @import url('https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap');
+  :host { display:block; height:100%; font-family:Figtree,-apple-system,BlinkMacSystemFont,sans-serif }
+  * { box-sizing:border-box }
+  ha-card { border:0 !important; border-radius:0 !important; box-shadow:none !important; background:var(--page) !important;
+    height:var(--alto,100vh); display:grid; grid-template-rows:auto minmax(0,1fr); grid-template-columns:minmax(0,1fr); gap:18px; padding:26px 18px 18px; overflow:hidden }
+  .cab { color:var(--cab); padding:0 8px; display:flex; flex-direction:column; gap:10px }
+  h1 { margin:0; font-size:40px; font-weight:700; letter-spacing:-.02em; line-height:1.05 }
+  .pill { align-self:flex-start; background:var(--active); color:var(--activeInk); border-radius:999px; padding:7px 16px; font-size:18px; font-weight:700 }
+  .hoja { background:var(--card); color:var(--ink); border-radius:26px; padding:22px 20px 20px; display:grid;
+    grid-template-rows:auto minmax(0,1fr) auto; grid-template-columns:minmax(0,1fr); gap:14px; min-height:0 }
+  .nuevo { display:flex; gap:10px }
+  .nuevo input { flex:1; min-width:0; font:500 22px Figtree,sans-serif; color:var(--ink); background:var(--chip); border:0; border-radius:14px; padding:14px 16px; outline:none }
+  .nuevo input::placeholder { color:var(--muted) }
+  .nuevo button { border:0; border-radius:14px; background:var(--chip); color:var(--ink); font:700 28px Figtree,sans-serif; width:58px }
+  .lista { overflow-y:auto; overscroll-behavior:contain; margin:0 -4px; padding:0 4px }
+  .etq { font-size:14px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:4px 0 2px }
+  .fila { display:flex; align-items:center; gap:16px; width:100%; padding:16px 2px; border:0; border-bottom:1px solid var(--line);
+    background:none; color:inherit; font:600 27px/1.2 Figtree,sans-serif; text-align:left; cursor:pointer }
+  .fila:last-child { border-bottom:0 }
+  .bola { flex:none; width:30px; height:30px; border-radius:50%; border:2.5px solid var(--muted); transition:all .15s }
+  .fila.hecha { color:var(--muted); text-decoration:line-through }
+  .fila.hecha .bola { background:var(--good); border-color:var(--good) }
+  .vacio { color:var(--muted); font-size:22px; padding:28px 2px }
+  .voz { width:100%; border:0; border-radius:999px; min-height:96px; background:var(--active); color:var(--activeInk);
+    display:flex; align-items:center; justify-content:center; gap:14px; font:700 26px Figtree,sans-serif; cursor:pointer }
+  .voz svg { width:40px; height:40px; fill:currentColor }
+  .voz.activa { animation:latido 1.1s ease-in-out infinite }
+  @keyframes latido { 50% { transform:scale(.97); filter:brightness(1.15) } }
+  .oido { text-align:center; color:var(--muted); font-size:18px; line-height:1.3; margin-top:10px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
+  .oido:empty { display:none }
+  .aviso { position:fixed; left:18px; right:18px; bottom:24px; background:var(--ink); color:var(--card); border-radius:16px;
+    padding:14px 18px; display:flex; justify-content:space-between; align-items:center; font-size:20px; gap:12px }
+  .aviso button { border:0; background:none; color:inherit; font:700 20px Figtree,sans-serif; text-decoration:underline }
+  .error { color:#d23c3c; font-size:16px }
+`;
+
+const MIC = `<svg viewBox="0 0 24 24"><path d="M12 14a3 3 0 0 0 3-3V5a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3Zm5-3a5 5 0 0 1-10 0H5a7 7 0 0 0 6 6.92V21h2v-3.08A7 7 0 0 0 19 11h-2Z"/></svg>`;
+
+class DespensaCompraCard extends HTMLElement {
+  setConfig(config) {
+    if (!config.entity?.startsWith("todo.")) throw new Error("Falta entity: todo.<lista>");
+    this._cfg = config;
+  }
+
+  set hass(hass) {
+    const primera = !this._hass;
+    this._hass = hass;
+    if (primera) {
+      this.attachShadow({ mode: "open" });
+      this._montar();
+      this._suscribir();
+    }
+    this._pintarVoz();
+  }
+
+  connectedCallback() {
+    if (this._hass && !this._baja) this._suscribir();
+    addEventListener("resize", (this._ajustar ||= () => this._ajustarAlto()));
+  }
+
+  // A pantalla completa: HA deja arriba el hueco de la cabecera aunque el kiosko la oculte; la tarjeta lo tapa.
+  _ajustarAlto() {
+    const hueco = this.getBoundingClientRect().top - (parseFloat(this.style.marginTop) || 0);
+    this.style.marginTop = `${-Math.max(hueco, 0)}px`;
+    this.style.setProperty("--alto", `${innerHeight}px`);
+  }
+
+  disconnectedCallback() {
+    this._baja?.then((f) => f()).catch(() => {});
+    this._baja = null;
+    removeEventListener("resize", this._ajustar);
+  }
+
+  _montar() {
+    const t = TEMAS[temaPara()];
+    const vars = Object.entries(t).map(([k, v]) => `--${k}:${v}`).join(";") + `;--cab:${oscuro(t.page) ? "#ffffff" : t.ink}`;
+    const voz = this._cfg.voz?.boton;
+    this.shadowRoot.innerHTML = `<style>${CSS}</style>
+      <ha-card style="${vars}">
+        <div class="cab"><h1>Lista de la compra</h1><div class="pill">…</div></div>
+        <div class="hoja">
+          <form class="nuevo"><input enterkeyhint="done" autocomplete="off" placeholder="Añadir algo…"><button aria-label="Añadir">+</button></form>
+          <div class="lista"><div class="vacio">Cargando…</div></div>
+          <div>${voz ? `<button class="voz">${MIC}<span>Toca y habla</span></button><div class="oido"></div>` : ""}<div class="error" hidden></div></div>
+        </div>
+      </ha-card>`;
+    const r = this.shadowRoot;
+    r.querySelector(".lista").addEventListener("click", (e) => {
+      const f = e.target.closest(".fila");
+      if (f && !f.classList.contains("hecha")) this._marcar(f);
+    });
+    r.querySelector(".nuevo").addEventListener("submit", (e) => { e.preventDefault(); this._anadir(); });
+    requestAnimationFrame(() => this._ajustarAlto());
+    r.querySelector(".voz")?.addEventListener("click", () =>
+      this._llamar("button", "press", {}, { entity_id: this._cfg.voz.boton }));
+  }
+
+  _suscribir() {
+    this._baja = this._hass.connection.subscribeMessage((ev) => { this._items = ev.items; this._pintarLista(); },
+      { type: "todo/item/subscribe", entity_id: this._cfg.entity });
+    this._baja.catch((e) => this._error(`No se pudo leer la lista: ${e?.message || e}`));
+  }
+
+  _pintarLista() {
+    const pend = (this._items || []).filter((i) => i.status === "needs_action");
+    this.shadowRoot.querySelector(".pill").textContent = cuantas(pend.length);
+    this.shadowRoot.querySelector(".lista").innerHTML = pend.length
+      ? `<div class="etq">Pendiente</div>` + pend.map((i) =>
+          `<button class="fila" data-uid="${esc(i.uid)}"><span class="bola"></span><span>${esc(i.summary)}</span></button>`).join("")
+      : `<div class="vacio">No falta nada. Toca abajo y dime qué apuntar.</div>`;
+  }
+
+  _pintarVoz() {
+    const v = this._cfg.voz;
+    const b = this.shadowRoot?.querySelector(".voz");
+    if (!v || !b) return;
+    const estado = this._hass.states[v.satelite]?.state;
+    b.classList.toggle("activa", estado in ESTADO_VOZ);
+    b.querySelector("span").textContent = ESTADO_VOZ[estado] || "Toca y habla";
+    const oido = this._hass.states[v.texto]?.state?.trim();
+    this.shadowRoot.querySelector(".oido").textContent = oido && !["unknown", "unavailable", ""].includes(oido) ? `«${oido}»` : "";
+  }
+
+  async _marcar(fila) {
+    fila.classList.add("hecha");
+    const uid = fila.dataset.uid;
+    const ok = await this._llamar("todo", "update_item", { item: uid, status: "completed" });
+    if (ok) this._deshacer(uid, fila.textContent.trim());
+    else fila.classList.remove("hecha");
+  }
+
+  // Un toque sin querer en la cocina no debe perder nada: 5 s para deshacer.
+  _deshacer(uid, nombre) {
+    this.shadowRoot.querySelector(".aviso")?.remove();
+    const a = document.createElement("div");
+    a.className = "aviso";
+    a.innerHTML = `<span>Tachado: ${esc(nombre)}</span><button>Deshacer</button>`;
+    a.querySelector("button").onclick = () => {
+      a.remove();
+      this._llamar("todo", "update_item", { item: uid, status: "needs_action" });
+    };
+    this.shadowRoot.querySelector("ha-card").append(a);
+    setTimeout(() => a.remove(), 5000);
+  }
+
+  async _anadir() {
+    const inp = this.shadowRoot.querySelector(".nuevo input");
+    const texto = inp.value.trim();
+    if (!texto) return;
+    if (await this._llamar("todo", "add_item", { item: texto })) inp.value = "";
+  }
+
+  async _llamar(dominio, servicio, datos, objetivo = { entity_id: this._cfg.entity }) {
+    try {
+      await this._hass.callService(dominio, servicio, datos, objetivo);
+      return true;
+    } catch (e) {
+      this._error(String(e?.message || e));
+      return false;
+    }
+  }
+
+  _error(t) {
+    const e = this.shadowRoot?.querySelector(".error");
+    if (!e) return;
+    e.textContent = t;
+    e.hidden = false;
+    clearTimeout(this._t);
+    this._t = setTimeout(() => (e.hidden = true), 6000);
+  }
+
+  getCardSize() {
+    return 12;
+  }
+}
+
+if (!customElements.get("despensa-compra-card")) {
+  customElements.define("despensa-compra-card", DespensaCompraCard);
+  (window.customCards ||= []).push({
+    type: "despensa-compra-card",
+    name: "Despensa: lista de la compra",
+    description: "La lista a pantalla completa, con tachar, añadir y botón de hablar. Para el móvil de la cocina.",
+  });
+}

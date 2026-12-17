@@ -358,6 +358,7 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
         require_admin=False,
     )
     frontend.add_extra_js_url(hass, f"{STATIC_URL}/despensa-card.js?v={VERSION}")
+    frontend.add_extra_js_url(hass, f"{STATIC_URL}/despensa-compra-card.js?v={VERSION}")
     try:
         await voz.async_poner_frases(hass)
     except OSError as err:  # sin frases no hay voz, pero el resto funciona
@@ -398,4 +399,5 @@ async def async_unload_entry(hass: HomeAssistant, entry: ConfigEntry) -> bool:
             await d.store.async_save(d.inv.data)
         frontend.async_remove_panel(hass, "despensa")
         frontend.remove_extra_js_url(hass, f"{STATIC_URL}/despensa-card.js?v={VERSION}")
+        frontend.remove_extra_js_url(hass, f"{STATIC_URL}/despensa-compra-card.js?v={VERSION}")
     return ok
