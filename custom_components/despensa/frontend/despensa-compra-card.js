@@ -58,7 +58,10 @@ const CSS = `
   .nuevo input::placeholder { color:var(--muted) }
   .nuevo button { border:0; border-radius:14px; background:var(--chip); color:var(--ink); font:700 28px Figtree,sans-serif; width:58px }
   .lista { overflow-y:auto; overscroll-behavior:contain; margin:0 -4px; padding:0 4px }
-  .etq { font-size:14px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:4px 0 2px }
+  .etq { font-size:14px; font-weight:700; letter-spacing:.08em; text-transform:uppercase; color:var(--muted); margin:4px 0 2px;
+    display:flex; justify-content:space-between; align-items:center }
+  .todas { border:0; border-radius:999px; background:var(--chip); color:var(--ink); padding:10px 16px;
+    font:700 16px Figtree,sans-serif; letter-spacing:0; text-transform:none; cursor:pointer }
   .fila { display:flex; align-items:center; gap:16px; width:100%; padding:16px 2px; border:0; border-bottom:1px solid var(--line);
     background:none; color:inherit; font:600 27px/1.2 Figtree,sans-serif; text-align:left; cursor:pointer }
   .fila:last-child { border-bottom:0 }
@@ -139,6 +142,7 @@ class DespensaCompraCard extends HTMLElement {
       </ha-card>`;
     const r = this.shadowRoot;
     r.querySelector(".lista").addEventListener("click", (e) => {
+      if (e.target.closest(".todas")) return this._marcarTodo();
       const f = e.target.closest(".fila");
       if (f && !f.classList.contains("hecha")) this._marcar(f);
     });
@@ -170,7 +174,7 @@ class DespensaCompraCard extends HTMLElement {
     const pend = (this._items || []).filter((i) => i.status === "needs_action");
     this.shadowRoot.querySelector(".pill").textContent = cuantas(pend.length);
     this.shadowRoot.querySelector(".lista").innerHTML = pend.length
-      ? `<div class="etq">Pendiente</div>` + pend.map((i) =>
+      ? `<div class="etq"><span>Pendiente</span>${pend.length > 1 ? `<button class="todas">✓ Marcar todo</button>` : ""}</div>` + pend.map((i) =>
           `<button class="fila" data-uid="${esc(i.uid)}"><span class="bola"></span><span>${esc(i.summary)}</span></button>`).join("")
       : `<div class="vacio">No falta nada. Toca abajo y dime qué apuntar.</div>`;
   }
@@ -218,6 +222,14 @@ class DespensaCompraCard extends HTMLElement {
     else fila.classList.remove("hecha");
   }
 
+  // Vuelta de la compra: todo tachado de una vez, con el mismo «Deshacer».
+  async _marcarTodo() {
+    const pend = (this._items || []).filter((i) => i.status === "needs_action").map((i) => i.uid);
+    const hechas = [];
+    for (const uid of pend) if (await this._llamar("todo", "update_item", { item: uid, status: "completed" })) hechas.push(uid);
+    if (hechas.length) this._deshacer(hechas, hechas.length === 1 ? "1 cosa" : `${hechas.length} cosas`);
+  }
+
   // Un toque sin querer en la cocina no debe perder nada: 5 s para deshacer.
   _deshacer(uid, nombre) {
     this.shadowRoot.querySelector(".aviso")?.remove();
@@ -226,7 +238,7 @@ class DespensaCompraCard extends HTMLElement {
     a.innerHTML = `<span>Tachado: ${esc(nombre)}</span><button>Deshacer</button>`;
     a.querySelector("button").onclick = () => {
       a.remove();
-      this._llamar("todo", "update_item", { item: uid, status: "needs_action" });
+      for (const u of [].concat(uid)) this._llamar("todo", "update_item", { item: u, status: "needs_action" });
     };
     this.shadowRoot.querySelector("ha-card").append(a);
     setTimeout(() => a.remove(), 5000);
