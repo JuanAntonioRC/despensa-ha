@@ -40,6 +40,8 @@ const oscuro = (hex) => {
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 export const cuantas = (n) => (n === 0 ? "Nada pendiente" : n === 1 ? "1 cosa" : `${n} cosas`);
 const ESTADO_VOZ = { listening: "Te escucho", processing: "Un momento…", responding: "Respondiendo…" };
+// stt.py manda «…» cuando Whisper no oye nada: ni se enseña ni cuenta como hablar.
+const silencio = (t) => !String(t ?? "").replace(/[\s.,…]/g, "");
 const ESPERA_DICTADO = 45000; // ms sin hablar tras los que se deja de reabrir el micro (igual que SESION en conversation.py)
 
 const CSS = `
@@ -195,7 +197,7 @@ class DespensaCompraCard extends HTMLElement {
     // Lo último que oyó durante un minuto; si no, cómo se termina el dictado.
     const t = this._hass.states[v.texto];
     const oido = t?.state?.trim();
-    const reciente = oido && !["unknown", "unavailable"].includes(oido) && Date.now() - new Date(t.last_changed) < 60000;
+    const reciente = !silencio(oido) && !["unknown", "unavailable"].includes(oido) && Date.now() - new Date(t.last_changed) < 60000;
     this.shadowRoot.querySelector(".oido").textContent = reciente ? `«${oido}»` : "Dilo con calma; para acabar, «ya está»";
     clearTimeout(this._tOido);
     if (reciente) this._tOido = setTimeout(() => this._pintarVoz(), 61000);
@@ -208,8 +210,10 @@ class DespensaCompraCard extends HTMLElement {
     const tts = st[v.respuesta || v.texto.replace(/_stt$/, "_tts")];
     const cambio = (e) => (e ? new Date(e.last_changed).getTime() : 0);
     const respondio = cambio(tts) > this._dictando;
-    const sigue = !respondio || tts.state.trim().endsWith("¿Algo más?");
-    const ultimo = Math.max(this._dictando, cambio(tts), cambio(st[v.texto]));
+    const sigue = !respondio || silencio(tts.state) || tts.state.trim().endsWith("¿Algo más?");
+    // Cada ronda acaba aquí, así que lo dicho de verdad se ve antes de que un silencio lo tape.
+    for (const e of [tts, st[v.texto]]) if (e && !silencio(e.state)) this._visto = Math.max(this._visto || 0, cambio(e));
+    const ultimo = Math.max(this._dictando, this._visto || 0);
     if (sigue && Date.now() - ultimo < ESPERA_DICTADO) this._llamar("button", "press", {}, { entity_id: v.boton });
     else this._dictando = null;
   }

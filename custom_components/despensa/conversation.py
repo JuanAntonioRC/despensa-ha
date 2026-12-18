@@ -17,6 +17,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import ulid
 
 from .inventario import fin_dictado
+from .stt import SILENCIO
 from .voz import _y, apuntar
 
 # Segundos sin hablar tras los que se olvida el dictado; la tarjeta deja de reabrir el micro a la vez.
@@ -46,6 +47,13 @@ class Dictado(conversation.ConversationEntity):
 
         cid = ui.conversation_id or ulid.ulid_now()
         ahora = time.monotonic()
+
+        if not ui.text.strip(" .," + SILENCIO):
+            # Nada que oír (stt.py): sin voz, así HA no dice nada, y el dictado sigue si estaba en marcha.
+            # No alarga la sesión: cuenta desde lo último que se dijo de verdad.
+            return conversation.ConversationResult(
+                intent.IntentResponse(language=ui.language), cid,
+                continue_conversation=ahora - self._ultimo < SESION)
 
         if ahora - self._ultimo >= SESION and not fin_dictado(ui.text)[1]:
             r = await conversation.async_converse(
