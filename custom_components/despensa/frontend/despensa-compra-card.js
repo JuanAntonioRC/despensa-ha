@@ -37,6 +37,8 @@ const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 export const cuantas = (n) => (n === 0 ? "Nada pendiente" : n === 1 ? "1 cosa" : `${n} cosas`);
 // stt.py manda «…» cuando Whisper no oye nada: ni se enseña ni cuenta como hablar.
 const silencio = (t) => !String(t ?? "").replace(/[\s.,…]/g, "");
+// Lo mismo que no_es_espanol en inventario.py: ruido que Whisper convierte en otro idioma; el asistente no lo apunta.
+const raro = (t) => /[^\P{L}a-zñçáéíóúü]/iu.test(t);
 const AGENTE = "conversation.dictado_de_la_compra";
 const ESPERA = 60000; // ms sin oír nada con sentido tras los que se apaga el micro
 // El micro no se cierra nunca: cada vez que te callas, lo dicho sale a Whisper en paralelo y se sigue escuchando.
@@ -69,6 +71,8 @@ const CSS = `
   .fila { display:flex; align-items:center; gap:16px; width:100%; padding:16px 2px; border:0; border-bottom:1px solid var(--line);
     background:none; color:inherit; font:600 27px/1.2 Figtree,sans-serif; text-align:left; cursor:pointer }
   .fila:last-child { border-bottom:0 }
+  .fila.nueva { animation:nueva 2.5s ease-out }
+  @keyframes nueva { 0%, 40% { background:color-mix(in srgb, var(--good) 22%, transparent) } 100% { background:none } }
   .bola { flex:none; width:30px; height:30px; border-radius:50%; border:2.5px solid var(--muted); transition:all .15s }
   .fila.hecha { color:var(--muted); text-decoration:line-through }
   .fila.hecha .bola { background:var(--good); border-color:var(--good) }
@@ -164,11 +168,18 @@ class DespensaCompraCard extends HTMLElement {
 
   _pintarLista() {
     const pend = (this._items || []).filter((i) => i.status === "needs_action");
+    // Lo que acaba de entrar (no en la primera carga): se baja hasta ello y se resalta un momento.
+    const nuevas = this._conocidas ? pend.filter((i) => !this._conocidas.has(i.uid)).map((i) => i.uid) : [];
+    this._conocidas = new Set((this._items || []).map((i) => i.uid));
     this.shadowRoot.querySelector(".pill").textContent = cuantas(pend.length);
-    this.shadowRoot.querySelector(".lista").innerHTML = pend.length
+    const lista = this.shadowRoot.querySelector(".lista");
+    lista.innerHTML = pend.length
       ? `<div class="etq"><span>Pendiente</span>${pend.length > 1 ? `<button class="todas">✓ Marcar todo</button>` : ""}</div>` + pend.map((i) =>
           `<button class="fila" data-uid="${esc(i.uid)}"><span class="bola"></span><span>${esc(i.summary)}</span></button>`).join("")
       : `<div class="vacio">No falta nada. Toca abajo y dime qué apuntar.</div>`;
+    const filas = [...lista.querySelectorAll(".fila")].filter((f) => nuevas.includes(f.dataset.uid));
+    filas.forEach((f) => f.classList.add("nueva"));
+    filas.at(-1)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
 
   _pintarVoz() {
@@ -278,10 +289,10 @@ class DespensaCompraCard extends HTMLElement {
           ws.send(new Uint8Array([h]));
         } else if (ev.type === "stt-end") {
           oido = ev.data.stt_output.text.trim();
-          if (!silencio(oido)) { this._visto = Date.now(); this._decir(`«${oido}»`); }
+          if (!silencio(oido) && !raro(oido)) { this._visto = Date.now(); this._decir(`«${oido}»`); }
         } else if (ev.type === "intent-end") {
           const out = ev.data.intent_output, dice = out.response?.speech?.plain?.speech?.trim();
-          if (dice) this._decir(silencio(oido) ? dice : `«${oido}» · ${dice}`);
+          if (dice) this._decir(silencio(oido) || raro(oido) ? dice : `«${oido}» · ${dice}`);
           // «Listo.» o una orden para HA: se acabó el dictado.
           if (dice && !out.continue_conversation && this._mic) this._parar(false);
         } else if (ev.type === "error") console.warn("despensa: Assist", ev.data);

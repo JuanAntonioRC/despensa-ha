@@ -16,7 +16,7 @@ from homeassistant.helpers import intent
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.util import ulid
 
-from .inventario import fin_dictado
+from .inventario import fin_dictado, no_es_espanol
 from .stt import SILENCIO
 from .voz import _y, apuntar
 
@@ -48,8 +48,9 @@ class Dictado(conversation.ConversationEntity):
         cid = ui.conversation_id or ulid.ulid_now()
         ahora = time.monotonic()
 
-        if not ui.text.strip(" .," + SILENCIO):
-            # Nada que oír (stt.py): sin voz, así HA no dice nada, y el dictado sigue si estaba en marcha.
+        if not ui.text.strip(" .," + SILENCIO) or no_es_espanol(ui.text):
+            # Nada que oír (stt.py) o ruido que Whisper ha convertido en otro idioma: sin voz, así HA no dice nada,
+            # y el dictado sigue si estaba en marcha.
             # No alarga la sesión: cuenta desde lo último que se dijo de verdad.
             return conversation.ConversationResult(
                 intent.IntentResponse(language=ui.language), cid,

@@ -78,6 +78,14 @@ def fin_dictado(texto: str) -> tuple[str, bool]:
     return (t[: m.start()].strip(" ,."), True) if m else (t, False)
 
 
+_ESPANOL = set("abcdefghijklmnopqrstuvwxyzáéíóúüñç")
+
+
+def no_es_espanol(texto: str) -> bool:
+    """Whisper, con ruido o una palabra suelta, a veces se inventa otro idioma («mástu da það?»): eso no se apunta."""
+    return any(c.isalpha() and c.lower() not in _ESPANOL for c in texto)
+
+
 def _num(x: float) -> str:
     return f"{x:g}"
 
@@ -545,6 +553,8 @@ if __name__ == "__main__":
     assert fin_dictado("No, nada más.") == ("", True) and fin_dictado("Listo") == ("", True)
     assert fin_dictado("tomate frito") == ("tomate frito", False)
     assert fin_dictado("yogures") == ("yogures", False)
+    assert no_es_espanol(" Kicu, mástu da það?") and not no_es_espanol("¡Champiñones y pingüinos!")
+    assert not no_es_espanol(" Muslitos de pollo, 2 kilos de ñoras.")
     assert fin_dictado(" No, no, no, no.") == ("", True) and fin_dictado("pan, y nada más, ya está") == ("pan", True)  # «ya» solo cuenta como palabra suelta
     assert separar_cosas("leche, tomate frito y garbanzos.") == ["Leche", "Tomate frito", "Garbanzos"]
     print("ok")
