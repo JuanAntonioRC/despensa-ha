@@ -2,13 +2,9 @@
 // Mismo lenguaje visual que el panel de la Entrada (colores por temporada, Figtree).
 //   type: custom:despensa-compra-card
 //   entity: todo.lista_de_la_compra
-//   voz:                                   # opcional: el botón grande de hablar
-//     boton: button.vaca_xiaomi_cocina_wake
-//     satelite: assist_satellite.vaca_xiaomi_cocina
-//     texto: sensor.vaca_xiaomi_cocina_stt # lo último que se oyó
-//     parar: button.vaca_xiaomi_cocina_interrupt  # opcional: por defecto, el de «wake» cambiando _wake por _interrupt
-//     respuesta: sensor.vaca_xiaomi_cocina_tts    # opcional: por defecto, el de «texto» cambiando _stt por _tts
-//     agente: conversation.dictado_de_la_compra   # opcional: el asistente de Despensa al que se le dice «ya está»
+//   voz: {}                                # opcional: el botón grande de hablar, con el micro del propio móvil
+//     canal: 01ma23zmn23ptxmcryhba58wwh    # opcional: la canalización de Assist; por defecto, la del «Dictado de la compra»
+// El micro solo funciona con HA por https (el navegador no lo da en http salvo localhost).
 
 const TEMAS = {
   normal: { page: "#f3f4f2", card: "#ffffff", ink: "#1c1f1d", muted: "#5b625d", chip: "#f5f6f4", active: "#1c1f1d", activeInk: "#ffffff", line: "#eceeec", good: "#2f8f5b" },
@@ -39,10 +35,16 @@ const oscuro = (hex) => {
 
 const esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[c]);
 export const cuantas = (n) => (n === 0 ? "Nada pendiente" : n === 1 ? "1 cosa" : `${n} cosas`);
-const ESTADO_VOZ = { listening: "Te escucho", processing: "Un momento…", responding: "Respondiendo…" };
 // stt.py manda «…» cuando Whisper no oye nada: ni se enseña ni cuenta como hablar.
 const silencio = (t) => !String(t ?? "").replace(/[\s.,…]/g, "");
-const ESPERA_DICTADO = 45000; // ms sin hablar tras los que se deja de reabrir el micro (igual que SESION en conversation.py)
+const AGENTE = "conversation.dictado_de_la_compra";
+const ESPERA = 60000; // ms sin oír nada con sentido tras los que se apaga el micro
+// El micro no se cierra nunca: cada vez que te callas, lo dicho sale a Whisper en paralelo y se sigue escuchando.
+// Cortes por pausas, en tramos de 20 ms a 16 kHz. ponytail: detector por energía con suelo de ruido que se adapta;
+// lo que no sea voz lo descarta luego el VAD de Whisper («…»). Si corta a media frase, subir PAUSA.
+const TRAMO = 320, PREVIO = 15, PARA_EMPEZAR = 3, PAUSA = 40, MAXIMO = 750, VOZ_MINIMA = 12;
+const WORKLET = URL.createObjectURL(new Blob([`registerProcessor("despensa-mic", class extends AudioWorkletProcessor {
+  process(e) { const c = e[0] && e[0][0]; if (c) this.port.postMessage(c.slice(0)); return true; } });`], { type: "text/javascript" }));
 
 const CSS = `
   @import url('https://fonts.googleapis.com/css2?family=Figtree:wght@400;500;600;700&display=swap');
@@ -74,14 +76,12 @@ const CSS = `
   .voz { width:100%; border:0; border-radius:999px; min-height:96px; background:var(--active); color:var(--activeInk);
     display:flex; align-items:center; justify-content:center; gap:14px; font:700 26px Figtree,sans-serif; cursor:pointer }
   .voz svg { width:40px; height:40px; fill:currentColor }
-  /* Escuchando: verde (ningún tema lo usa en reposo) con halo que late. Esperando (pensando, respondiendo o entre
-     frases): apagado, sin latir. */
+  /* Escuchando: verde (ningún tema lo usa en reposo) con halo que late. */
   .voz { transition:background .2s, color .2s }
   .voz.escucha { background:var(--good); color:#fff; animation:halo 1.2s ease-out infinite }
   .voz span { display:flex; flex-direction:column; align-items:center; line-height:1.1 }
   .voz small { font-size:16px; font-weight:600; opacity:.85; margin-top:4px }
   .voz small:empty { display:none }
-  .voz.espera { background:var(--chip); color:var(--muted); box-shadow:inset 0 0 0 3px var(--line) }
   @keyframes halo { 0% { box-shadow:0 0 0 0 rgba(47,143,91,.55) } 100% { box-shadow:0 0 0 14px rgba(47,143,91,0) } }
   .oido { text-align:center; color:var(--muted); font-size:18px; line-height:1.3; margin-top:10px; display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden }
   .oido:empty { display:none }
@@ -124,6 +124,7 @@ class DespensaCompraCard extends HTMLElement {
   }
 
   disconnectedCallback() {
+    this._parar(true);
     this._baja?.then((f) => f()).catch(() => {});
     this._baja = null;
     removeEventListener("resize", this._ajustar);
@@ -132,7 +133,7 @@ class DespensaCompraCard extends HTMLElement {
   _montar() {
     const t = TEMAS[temaPara()];
     const vars = Object.entries(t).map(([k, v]) => `--${k}:${v}`).join(";") + `;--cab:${oscuro(t.page) ? "#ffffff" : t.ink}`;
-    const voz = this._cfg.voz?.boton;
+    const voz = !!this._cfg.voz;
     this.shadowRoot.innerHTML = `<style>${CSS}</style>
       <ha-card style="${vars}">
         <div class="cab"><h1>Lista de la compra</h1><div class="pill">…</div></div>
@@ -150,20 +151,9 @@ class DespensaCompraCard extends HTMLElement {
     });
     r.querySelector(".nuevo").addEventListener("submit", (e) => { e.preventDefault(); this._anadir(); });
     requestAnimationFrame(() => this._ajustarAlto());
-    // Primer toque: empieza el dictado. Segundo: lo termina (calla al móvil y le dice «ya está» a Despensa).
-    r.querySelector(".voz")?.addEventListener("click", () => {
-      const v = this._cfg.voz;
-      if (this._dictando) {
-        this._dictando = null;
-        this._llamar("button", "press", {}, { entity_id: v.parar || v.boton.replace(/_wake$/, "_interrupt") });
-        this._hass.callService("conversation", "process",
-          { text: "ya está", language: "es", agent_id: v.agente || "conversation.dictado_de_la_compra" }).catch(() => {});
-      } else {
-        this._dictando = Date.now();
-        this._llamar("button", "press", {}, { entity_id: v.boton });
-      }
-      this._pintarVoz();
-    });
+    // Primer toque: abre el micro. Segundo: lo cierra y le dice «ya está» a Despensa.
+    r.querySelector(".voz")?.addEventListener("click", () => (this._mic ? this._parar(true) : this._escuchar()));
+    document.addEventListener("visibilitychange", () => document.hidden && this._mic && this._parar(true));
   }
 
   _suscribir() {
@@ -182,44 +172,149 @@ class DespensaCompraCard extends HTMLElement {
   }
 
   _pintarVoz() {
-    const v = this._cfg.voz;
     const b = this.shadowRoot?.querySelector(".voz");
-    if (!v || !b) return;
-    const estado = this._hass.states[v.satelite]?.state;
-    // Tras «¿Algo más?» VACA vuelve a escuchar sola en ~20 ms; tras un silencio (sin voz) no, y la reabre la tarjeta.
-    // El margen es para no pisar a VACA en el primer caso.
-    if (this._dictando && estado === "idle" && this._estadoAntes && this._estadoAntes !== "idle")
-      setTimeout(() => this._hass.states[v.satelite]?.state === "idle" && this._dictando && this._seguirDictando(), 300);
-    this._estadoAntes = estado;
-    // Dictando, el hueco entre rondas (idle, menos de medio segundo) se pinta como escuchando: que no parpadee.
-    const oye = estado === "listening" || (!!this._dictando && estado === "idle");
-    b.classList.toggle("escucha", oye);
-    b.classList.toggle("espera", !oye && (!!this._dictando || estado in ESTADO_VOZ));
-    b.querySelector("b").textContent = oye ? ESTADO_VOZ.listening
-      : this._dictando && estado === "processing" ? "Apuntando…" : ESTADO_VOZ[estado] || "Toca y habla";
-    b.querySelector("small").textContent = this._dictando ? "toca para acabar" : "";
-    // Lo último que oyó durante un minuto; si no, cómo se termina el dictado.
-    const t = this._hass.states[v.texto];
-    const oido = t?.state?.trim();
-    const reciente = !silencio(oido) && !["unknown", "unavailable"].includes(oido) && Date.now() - new Date(t.last_changed) < 60000;
-    this.shadowRoot.querySelector(".oido").textContent = reciente ? `«${oido}»` : "Dilo con calma; para acabar, «ya está»";
+    if (!b) return;
+    const m = this._mic, vuelo = this._enVuelo ? "apuntando…" : "";
+    b.classList.toggle("escucha", !!m);
+    b.querySelector("b").textContent = !m ? "Toca y habla" : m.seg ? "Te oigo…" : "Te escucho";
+    b.querySelector("small").textContent = m ? [vuelo, "toca para acabar"].filter(Boolean).join(" · ") : vuelo;
+    // Lo último que oyó (y lo que contestó, si algo) durante un minuto; si no, cómo se termina.
+    const reciente = this._linea && Date.now() - this._lineaEn < 60000;
+    this.shadowRoot.querySelector(".oido").textContent = reciente ? this._linea : "Dilo con calma; para acabar, «ya está»";
     clearTimeout(this._tOido);
     if (reciente) this._tOido = setTimeout(() => this._pintarVoz(), 61000);
   }
 
-  // VACA cierra el micro tras unos segundos de silencio. Mientras se dicta se reabre, salvo que la última respuesta
-  // no fuera del dictado («Listo.», o era una orden para HA) o lleve ESPERA_DICTADO sin oír nada.
-  _seguirDictando() {
-    const v = this._cfg.voz, st = this._hass.states;
-    const tts = st[v.respuesta || v.texto.replace(/_stt$/, "_tts")];
-    const cambio = (e) => (e ? new Date(e.last_changed).getTime() : 0);
-    const respondio = cambio(tts) > this._dictando;
-    const sigue = !respondio || silencio(tts.state) || tts.state.trim().endsWith("¿Algo más?");
-    // Cada ronda acaba aquí, así que lo dicho de verdad se ve antes de que un silencio lo tape.
-    for (const e of [tts, st[v.texto]]) if (e && !silencio(e.state)) this._visto = Math.max(this._visto || 0, cambio(e));
-    const ultimo = Math.max(this._dictando, this._visto || 0);
-    if (sigue && Date.now() - ultimo < ESPERA_DICTADO) this._llamar("button", "press", {}, { entity_id: v.boton });
-    else this._dictando = null;
+  async _escuchar() {
+    if (this._abriendo) return;
+    this._abriendo = true;
+    try {
+      if (!navigator.mediaDevices?.getUserMedia) throw new Error("abre HA por https para usar el micro");
+      const stream = await navigator.mediaDevices.getUserMedia(
+        { audio: { echoCancellation: true, noiseSuppression: true, autoGainControl: true } });
+      const ctx = new AudioContext({ sampleRate: 16000 });
+      await ctx.audioWorklet.addModule(WORKLET);
+      const nodo = new AudioWorkletNode(ctx, "despensa-mic");
+      ctx.createMediaStreamSource(stream).connect(nodo);
+      const m = (this._mic = { stream, ctx, resto: new Float32Array(0), suelo: 0.01, previo: [], racha: 0, seg: null, voz: 0, calla: 0 });
+      this._cid = null;
+      this._visto = Date.now();
+      nodo.port.onmessage = ({ data }) => {
+        if (this._mic !== m) return;
+        const todo = new Float32Array(m.resto.length + data.length);
+        todo.set(m.resto); todo.set(data, m.resto.length);
+        let i = 0;
+        for (; i + TRAMO <= todo.length; i += TRAMO) this._tramo(todo.slice(i, i + TRAMO));
+        m.resto = todo.slice(i);
+      };
+      m.reloj = setInterval(() => Date.now() - this._visto > ESPERA && this._parar(true), 1000);
+    } catch (e) {
+      this._error(`No puedo usar el micro: ${e?.message || e}`);
+    } finally {
+      this._abriendo = false;
+      this._pintarVoz();
+    }
+  }
+
+  // Un tramo de 20 ms: arranca un trozo al notar voz (con 300 ms de antes) y lo manda tras PAUSA de silencio.
+  _tramo(f) {
+    const m = this._mic;
+    let s = 0;
+    for (const x of f) s += x * x;
+    const rms = Math.sqrt(s / f.length), habla = rms > Math.max(m.suelo * 3, 0.01);
+    if (!m.seg) {
+      m.suelo += (rms - m.suelo) * (habla ? 0.002 : 0.05);
+      m.previo.push(f);
+      if (m.previo.length > PREVIO) m.previo.shift();
+      m.racha = habla ? m.racha + 1 : 0;
+      if (m.racha >= PARA_EMPEZAR) {
+        Object.assign(m, { seg: m.previo, previo: [], voz: m.racha, calla: 0 });
+        this._pintarVoz();
+      }
+      return;
+    }
+    m.seg.push(f);
+    if (habla) { m.voz++; m.calla = 0; } else m.calla++;
+    if (m.calla >= PAUSA || m.seg.length >= MAXIMO) this._soltar();
+  }
+
+  _soltar() {
+    const m = this._mic, seg = m.seg, voz = m.voz;
+    Object.assign(m, { seg: null, racha: 0 });
+    if (voz >= VOZ_MINIMA) this._enviar(seg);
+    this._pintarVoz();
+  }
+
+  async _canal() {
+    if (this._canalId === undefined) this._canalId = this._cfg.voz.canal ||
+      (await this._hass.connection.sendMessagePromise({ type: "assist_pipeline/pipeline/list" }))
+        .pipelines.find((p) => p.conversation_engine === AGENTE)?.id;
+    return this._canalId;
+  }
+
+  // Un trozo a Assist desde STT hasta la intención (sin voz de respuesta: el micro sigue abierto y se oiría a sí mismo).
+  _enviar(tramos) {
+    const pcm = new Int16Array(tramos.length * TRAMO);
+    tramos.forEach((f, i) => f.forEach((x, j) => (pcm[i * TRAMO + j] = Math.max(-1, Math.min(1, x)) * 0x7fff)));
+    const bytes = new Uint8Array(pcm.buffer);
+    this._enVuelo = (this._enVuelo || 0) + 1;
+    let quitar, hecho = false, oido = "";
+    const fin = () => {
+      hecho = true;
+      quitar?.()?.catch?.(() => {});
+      this._enVuelo--;
+      if (!this._enVuelo && this._cerrar) this._cerrarSesion();
+      this._pintarVoz();
+    };
+    this._canal()
+      .then((canal) => this._hass.connection.subscribeMessage((ev) => {
+        if (ev.type === "run-start") {
+          this._cid ||= ev.data.conversation_id;
+          const h = ev.data.runner_data.stt_binary_handler_id, ws = this._hass.connection.socket;
+          for (let i = 0; i < bytes.length; i += 8192) {
+            const t = bytes.subarray(i, i + 8192), b = new Uint8Array(t.length + 1);
+            b[0] = h; b.set(t, 1); ws.send(b);
+          }
+          ws.send(new Uint8Array([h]));
+        } else if (ev.type === "stt-end") {
+          oido = ev.data.stt_output.text.trim();
+          if (!silencio(oido)) { this._visto = Date.now(); this._decir(`«${oido}»`); }
+        } else if (ev.type === "intent-end") {
+          const out = ev.data.intent_output, dice = out.response?.speech?.plain?.speech?.trim();
+          if (dice) this._decir(silencio(oido) ? dice : `«${oido}» · ${dice}`);
+          // «Listo.» o una orden para HA: se acabó el dictado.
+          if (dice && !out.continue_conversation && this._mic) this._parar(false);
+        } else if (ev.type === "error") console.warn("despensa: Assist", ev.data);
+        if (ev.type === "run-end" || ev.type === "error") fin();
+      }, { type: "assist_pipeline/run", start_stage: "stt", end_stage: "intent", input: { sample_rate: 16000 },
+           pipeline: canal, conversation_id: this._cid }))
+      .then((q) => { quitar = q; if (hecho) q(); })
+      .catch((e) => { this._error(`No se pudo apuntar: ${e?.message || e}`); if (!hecho) fin(); });
+  }
+
+  _decir(t) {
+    this._linea = t;
+    this._lineaEn = Date.now();
+    this._pintarVoz();
+  }
+
+  // avisar: además le dice «ya está» a Despensa cuando acaben los trozos que queden por apuntar.
+  _parar(avisar) {
+    const m = this._mic;
+    if (!m) return;
+    if (m.seg) this._soltar(); // lo que estabas diciendo al tocar también cuenta
+    this._mic = null;
+    clearInterval(m.reloj);
+    m.stream.getTracks().forEach((t) => t.stop());
+    m.ctx.close().catch(() => {});
+    this._cerrar = avisar;
+    if (avisar && !this._enVuelo) this._cerrarSesion();
+    this._pintarVoz();
+  }
+
+  _cerrarSesion() {
+    this._cerrar = false;
+    this._hass.callService("conversation", "process", { text: "ya está", language: "es", agent_id: AGENTE }).catch(() => {});
   }
 
   async _marcar(fila) {

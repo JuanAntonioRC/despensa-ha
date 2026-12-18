@@ -2,7 +2,7 @@
 
 Lo primero que se dice pasa por el agente de HA, así las luces y los temporizadores siguen yendo. Si era para la
 lista («apunta leche…») o HA no lo entiende («leche, tomate frito…»), empieza el dictado: lo siguiente entra en la
-lista sin verbo y el satélite vuelve a escuchar (continue_conversation) hasta «ya está», «nada más», «listo»…
+lista sin verbo (la tarjeta no deja de escuchar y manda cada trozo) hasta «ya está», «nada más», «listo»…
 o hasta que se toca el botón otra vez (la tarjeta le manda entonces «ya está»).
 """
 from __future__ import annotations
