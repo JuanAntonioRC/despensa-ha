@@ -195,7 +195,8 @@ class DespensaCompraCard extends HTMLElement {
     const oye = estado === "listening" || (!!this._dictando && estado === "idle");
     b.classList.toggle("escucha", oye);
     b.classList.toggle("espera", !oye && (!!this._dictando || estado in ESTADO_VOZ));
-    b.querySelector("b").textContent = oye ? ESTADO_VOZ.listening : ESTADO_VOZ[estado] || "Toca y habla";
+    b.querySelector("b").textContent = oye ? ESTADO_VOZ.listening
+      : this._dictando && estado === "processing" ? "Apuntando…" : ESTADO_VOZ[estado] || "Toca y habla";
     b.querySelector("small").textContent = this._dictando ? "toca para acabar" : "";
     // Lo último que oyó durante un minuto; si no, cómo se termina el dictado.
     const t = this._hass.states[v.texto];

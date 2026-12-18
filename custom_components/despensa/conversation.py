@@ -62,7 +62,7 @@ class Dictado(conversation.ConversationEntity):
             resp = r.response
             if resp.intent and resp.intent.intent_type == "DespensaApuntar":
                 self._ultimo = ahora
-                resp.async_set_speech(resp.speech["plain"]["speech"] + " ¿Algo más?")
+                resp.async_set_speech("")  # en silencio: ver más abajo
                 return conversation.ConversationResult(resp, cid, continue_conversation=True)
             if not (resp.response_type == intent.IntentResponseType.ERROR
                     and resp.error_code == intent.IntentResponseErrorCode.NO_INTENT_MATCH):
@@ -82,5 +82,7 @@ class Dictado(conversation.ConversationEntity):
             resp.async_set_speech(dicho + "Listo.")
         else:
             self._ultimo = ahora
-            resp.async_set_speech((dicho or "No te he entendido. ") + "¿Algo más?")
+            # Lo nuevo se apunta en silencio: la lista en pantalla ya lo enseña, y sin voz el micro se reabre en cuanto
+            # Whisper acaba (~1 s) en vez de tras decir «X. ¿Algo más?» (~3 s más). Solo habla si hay algo que contar.
+            resp.async_set_speech("" if nuevas else (dicho or "No te he entendido. ") + "¿Algo más?")
         return conversation.ConversationResult(resp, cid, continue_conversation=not fin)
