@@ -186,13 +186,16 @@ class DespensaCompraCard extends HTMLElement {
     const b = this.shadowRoot?.querySelector(".voz");
     if (!v || !b) return;
     const estado = this._hass.states[v.satelite]?.state;
-    // Con margen: entre «¿Algo más?» y volver a escuchar VACA puede pasar un instante por idle.
+    // Tras «¿Algo más?» VACA vuelve a escuchar sola en ~20 ms; tras un silencio (sin voz) no, y la reabre la tarjeta.
+    // El margen es para no pisar a VACA en el primer caso.
     if (this._dictando && estado === "idle" && this._estadoAntes && this._estadoAntes !== "idle")
-      setTimeout(() => this._hass.states[v.satelite]?.state === "idle" && this._dictando && this._seguirDictando(), 1500);
+      setTimeout(() => this._hass.states[v.satelite]?.state === "idle" && this._dictando && this._seguirDictando(), 300);
     this._estadoAntes = estado;
-    b.classList.toggle("escucha", estado === "listening");
-    b.classList.toggle("espera", estado !== "listening" && (!!this._dictando || estado in ESTADO_VOZ));
-    b.querySelector("b").textContent = this._dictando && estado === "idle" ? "Un segundo…" : ESTADO_VOZ[estado] || "Toca y habla";
+    // Dictando, el hueco entre rondas (idle, menos de medio segundo) se pinta como escuchando: que no parpadee.
+    const oye = estado === "listening" || (!!this._dictando && estado === "idle");
+    b.classList.toggle("escucha", oye);
+    b.classList.toggle("espera", !oye && (!!this._dictando || estado in ESTADO_VOZ));
+    b.querySelector("b").textContent = oye ? ESTADO_VOZ.listening : ESTADO_VOZ[estado] || "Toca y habla";
     b.querySelector("small").textContent = this._dictando ? "toca para acabar" : "";
     // Lo último que oyó durante un minuto; si no, cómo se termina el dictado.
     const t = this._hass.states[v.texto];
