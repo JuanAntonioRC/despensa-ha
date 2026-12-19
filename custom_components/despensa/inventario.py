@@ -86,6 +86,19 @@ def no_es_espanol(texto: str) -> bool:
     return any(c.isalpha() and c.lower() not in _ESPANOL for c in texto)
 
 
+def decidir(r: dict, pendientes: list[dict]) -> tuple[list[str], list[str], list[dict]]:
+    """Lo que ha contestado Codex, comprobado contra la lista: (lo nuevo, lo que ya estaba, lo que se quita)."""
+    def textos(clave: str) -> dict[str, str]:
+        v = r.get(clave)
+        cosas = [" ".join(x.split())[:80] for x in (v if isinstance(v, list) else []) if isinstance(x, str)]
+        return {c.casefold(): c[:1].upper() + c[1:] for c in cosas[:30] if c}
+    en_lista = {i["summary"].casefold(): i for i in pendientes}
+    apuntar = textos("apuntar")
+    return ([c for k, c in apuntar.items() if k not in en_lista],
+            [en_lista[k]["summary"] for k in apuntar if k in en_lista],
+            [en_lista[k] for k in textos("quitar") if k in en_lista and k not in apuntar])
+
+
 def _num(x: float) -> str:
     return f"{x:g}"
 
@@ -557,4 +570,8 @@ if __name__ == "__main__":
     assert not no_es_espanol(" Muslitos de pollo, 2 kilos de ñoras.")
     assert fin_dictado(" No, no, no, no.") == ("", True) and fin_dictado("pan, y nada más, ya está") == ("pan", True)  # «ya» solo cuenta como palabra suelta
     assert separar_cosas("leche, tomate frito y garbanzos.") == ["Leche", "Tomate frito", "Garbanzos"]
+    pend = [{"summary": "Leche", "uid": "1"}, {"summary": "Huevos", "uid": "2"}]
+    assert decidir({"apuntar": ["avecrem", "leche", "Avecrem", 3, " "], "quitar": ["huevos", "Pan", "Leche"]}, pend) == (
+        ["Avecrem"], ["Leche"], [pend[1]])
+    assert decidir({"apuntar": "pan"}, pend) == ([], [], [])
     print("ok")

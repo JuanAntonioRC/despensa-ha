@@ -19,13 +19,16 @@
           "hora_resumen": "Hora del resumen diario",
           "ventana": "«Caduca pronto» son los próximos",
           "lista_compra": "Lista de la compra",
-          "avisar_acabado": "Avisar cuando algo se acaba"
+          "avisar_acabado": "Avisar cuando algo se acaba",
+          "interprete": "Intérprete del dictado (URL)",
+          "interprete_clave": "Clave del intérprete"
         },
         "data_description": {
           "notificar": "Resumen diario de lo que caduca y aviso de cada ticket que entra.",
           "ventana": "Días. El diseño usa 7.",
           "lista_compra": "Lo que se acaba se añade aquí, y lo que entra por ticket se tacha. Vacío: no se usa.",
-          "avisar_acabado": "Manda un aviso a los móviles de arriba cada vez que un producto llega a cero."
+          "avisar_acabado": "Manda un aviso a los móviles de arriba cada vez que un producto llega a cero.",
+          "interprete": "El servicio compra_codex.py de chatty: decide qué de lo que se oye es compra. Vacío: se apunta todo lo que se dicte."
         }
       }
     }

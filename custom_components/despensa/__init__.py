@@ -40,6 +40,8 @@ CONF_NOTIFICAR = "notificar"
 CONF_HORA = "hora_resumen"
 CONF_LISTA = "lista_compra"
 CONF_AVISAR_ACABADO = "avisar_acabado"
+CONF_INTERPRETE = "interprete"
+CONF_INTERPRETE_CLAVE = "interprete_clave"
 DEF_VENTANA = 7
 DEF_HORA = "09:00:00"
 
@@ -75,6 +77,11 @@ class Despensa:
     @property
     def lista(self) -> str | None:
         return self.entry.options.get(CONF_LISTA) or None
+
+    @property
+    def interprete(self) -> str | None:
+        """URL de compra_codex.py, o nada: el dictado apunta entonces todo lo que oye."""
+        return self.entry.options.get(CONF_INTERPRETE) or None
 
     async def _pendientes(self) -> list[dict]:
         r = await self.hass.services.async_call(

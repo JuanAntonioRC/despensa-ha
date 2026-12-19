@@ -7,7 +7,7 @@ from homeassistant.config_entries import ConfigEntry, ConfigFlow, OptionsFlow
 from homeassistant.core import callback
 from homeassistant.helpers import selector
 
-from . import (CONF_AVISAR_ACABADO, CONF_HORA, CONF_LISTA, CONF_NOTIFICAR, CONF_VENTANA, DEF_HORA,
+from . import (CONF_AVISAR_ACABADO, CONF_HORA, CONF_INTERPRETE, CONF_INTERPRETE_CLAVE, CONF_LISTA, CONF_NOTIFICAR, CONF_VENTANA, DEF_HORA,
                DEF_VENTANA, DOMAIN)
 
 
@@ -44,4 +44,8 @@ class OpcionesDespensa(OptionsFlow):
             vol.Optional(CONF_LISTA, description={"suggested_value": o.get(CONF_LISTA)}): selector.EntitySelector(
                 selector.EntitySelectorConfig(domain="todo")),
             vol.Optional(CONF_AVISAR_ACABADO, default=o.get(CONF_AVISAR_ACABADO, False)): selector.BooleanSelector(),
+            vol.Optional(CONF_INTERPRETE, description={"suggested_value": o.get(CONF_INTERPRETE)}): selector.TextSelector(
+                selector.TextSelectorConfig(type=selector.TextSelectorType.URL)),
+            vol.Optional(CONF_INTERPRETE_CLAVE, description={"suggested_value": o.get(CONF_INTERPRETE_CLAVE)}):
+                selector.TextSelector(selector.TextSelectorConfig(type=selector.TextSelectorType.PASSWORD)),
         }))

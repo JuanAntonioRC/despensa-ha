@@ -41,10 +41,12 @@ const silencio = (t) => !String(t ?? "").replace(/[\s.,…]/g, "");
 const raro = (t) => /[^\P{L}a-zñçáéíóúü]/iu.test(t);
 const AGENTE = "conversation.dictado_de_la_compra";
 const ESPERA = 60000; // ms sin oír nada con sentido tras los que se apaga el micro
+const OCIO = 180000; // ms oyendo hablar sin que cambie nada en la lista: es charla, no un dictado; se apaga también
 // El micro no se cierra nunca: cada vez que te callas, lo dicho sale a Whisper en paralelo y se sigue escuchando.
 // Cortes por pausas, en tramos de 20 ms a 16 kHz. ponytail: detector por energía con suelo de ruido que se adapta;
-// lo que no sea voz lo descarta luego el VAD de Whisper («…»). Si corta a media frase, subir PAUSA.
-const TRAMO = 320, PREVIO = 15, PARA_EMPEZAR = 3, PAUSA = 40, MAXIMO = 750, VOZ_MINIMA = 12;
+// lo que no sea voz lo descarta luego el VAD de Whisper («…»). PAUSA son 2 s: una frase entera por trozo, que
+// Whisper y Codex entienden mejor que tres cachos.
+const TRAMO = 320, PREVIO = 15, PARA_EMPEZAR = 3, PAUSA = 100, MAXIMO = 1500, VOZ_MINIMA = 12;
 const WORKLET = URL.createObjectURL(new Blob([`registerProcessor("despensa-mic", class extends AudioWorkletProcessor {
   process(e) { const c = e[0] && e[0][0]; if (c) this.port.postMessage(c.slice(0)); return true; } });`], { type: "text/javascript" }));
 
@@ -178,6 +180,7 @@ class DespensaCompraCard extends HTMLElement {
           `<button class="fila" data-uid="${esc(i.uid)}"><span class="bola"></span><span>${esc(i.summary)}</span></button>`).join("")
       : `<div class="vacio">No falta nada. Toca abajo y dime qué apuntar.</div>`;
     const filas = [...lista.querySelectorAll(".fila")].filter((f) => nuevas.includes(f.dataset.uid));
+    if (nuevas.length) this._util = Date.now();
     filas.forEach((f) => f.classList.add("nueva"));
     filas.at(-1)?.scrollIntoView({ block: "nearest", behavior: "smooth" });
   }
@@ -185,7 +188,7 @@ class DespensaCompraCard extends HTMLElement {
   _pintarVoz() {
     const b = this.shadowRoot?.querySelector(".voz");
     if (!b) return;
-    const m = this._mic, vuelo = this._enVuelo ? "apuntando…" : "";
+    const m = this._mic, vuelo = this._enVuelo ? "pensando…" : "";
     b.classList.toggle("escucha", !!m);
     b.querySelector("b").textContent = !m ? "Toca y habla" : m.seg ? "Te oigo…" : "Te escucho";
     b.querySelector("small").textContent = m ? [vuelo, "toca para acabar"].filter(Boolean).join(" · ") : vuelo;
@@ -209,7 +212,7 @@ class DespensaCompraCard extends HTMLElement {
       ctx.createMediaStreamSource(stream).connect(nodo);
       const m = (this._mic = { stream, ctx, resto: new Float32Array(0), suelo: 0.01, previo: [], racha: 0, seg: null, voz: 0, calla: 0 });
       this._cid = null;
-      this._visto = Date.now();
+      this._visto = this._util = Date.now();
       nodo.port.onmessage = ({ data }) => {
         if (this._mic !== m) return;
         const todo = new Float32Array(m.resto.length + data.length);
@@ -218,7 +221,7 @@ class DespensaCompraCard extends HTMLElement {
         for (; i + TRAMO <= todo.length; i += TRAMO) this._tramo(todo.slice(i, i + TRAMO));
         m.resto = todo.slice(i);
       };
-      m.reloj = setInterval(() => Date.now() - this._visto > ESPERA && this._parar(true), 1000);
+      m.reloj = setInterval(() => (Date.now() - this._visto > ESPERA || Date.now() - this._util > OCIO) && this._parar(true), 1000);
     } catch (e) {
       this._error(`No puedo usar el micro: ${e?.message || e}`);
     } finally {
@@ -292,6 +295,7 @@ class DespensaCompraCard extends HTMLElement {
           if (!silencio(oido) && !raro(oido)) { this._visto = Date.now(); this._decir(`«${oido}»`); }
         } else if (ev.type === "intent-end") {
           const out = ev.data.intent_output, dice = out.response?.speech?.plain?.speech?.trim();
+          if (dice) this._util = Date.now();
           if (dice) this._decir(silencio(oido) || raro(oido) ? dice : `«${oido}» · ${dice}`);
           // «Listo.» o una orden para HA: se acabó el dictado.
           if (dice && !out.continue_conversation && this._mic) this._parar(false);

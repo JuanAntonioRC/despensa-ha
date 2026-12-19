@@ -1,0 +1,13 @@
+# En chatty: ~/.config/systemd/user/despensa-codex.service
+[Unit]
+Description=Intérprete del dictado de la compra (Despensa -> Codex, con la sesión de Hermes)
+StartLimitIntervalSec=0
+
+[Service]
+EnvironmentFile=/opt/despensa/codex.env
+ExecStart=/opt/despensa/compra_codex.sh
+Restart=always
+RestartSec=15
+
+[Install]
+WantedBy=default.target
